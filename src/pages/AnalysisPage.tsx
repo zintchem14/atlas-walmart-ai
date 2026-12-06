@@ -1,14 +1,30 @@
-import {AlertTriangle, CheckCircle2} from 'lucide-react';
+import {AlertCircle, AlertTriangle, CheckCircle2} from 'lucide-react';
 import {useState} from 'react';
 import {WalmartChart} from '../components/WalmartChart';
-import type {AnalysisPayload, CnnModelId} from '../types/models';
+import type {AnalysisPayload, CnnModelId, WalmartForecastData} from '../types/models';
 
 interface AnalysisPageProps {
   data: AnalysisPayload | null;
   loading: boolean;
+  error?: string | null;
+  walmartData?: WalmartForecastData | null;
 }
 
-export function AnalysisPage({data, loading}: AnalysisPageProps) {
+function formatEvalVal(val: number | string | null | undefined, decimals = 3): string {
+  if (val === null || val === undefined || val === '') return '—';
+  const num = typeof val === 'number' ? val : Number(val);
+  return Number.isFinite(num) ? num.toFixed(decimals) : String(val);
+}
+
+function formatCoverage(val: number | string | null | undefined): string {
+  if (val === null || val === undefined || val === '') return '—';
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return String(val);
+  const pct = num > 0 && num <= 1 ? num * 100 : num;
+  return `${pct.toFixed(1)} %`;
+}
+
+export function AnalysisPage({data, loading, error, walmartData}: AnalysisPageProps) {
   const [selectedMatrixModel, setSelectedMatrixModel] = useState<CnnModelId>('cnn2');
 
   if (loading && !data) {
@@ -20,17 +36,30 @@ export function AnalysisPage({data, loading}: AnalysisPageProps) {
     );
   }
 
+  if (error && !data) {
+    return (
+      <div role="alert" className="bg-white border border-red-200 rounded-xl p-6 space-y-2">
+        <div className="flex items-center gap-2 text-red-700 font-semibold">
+          <AlertCircle className="w-5 h-5" />
+          <span>Analyse des modèles indisponible</span>
+        </div>
+        <p className="text-sm text-slate-700">{error}</p>
+      </div>
+    );
+  }
+
   if (!data) return null;
 
   const activeCnn =
     data.cnnModels.find((m) => m.id === selectedMatrixModel) ?? data.cnnModels[0];
   const matrixMax = Math.max(...activeCnn.confusionMatrix.flat());
+  const liveEval = walmartData?.model?.evaluation;
 
   return (
     <div className="space-y-10">
       <header className="space-y-1.5 border-b border-slate-200 pb-6">
         <p className="text-xs font-medium text-slate-500">
-          Suivi des expériences MLflow · EuroSAT (CNN) &amp; Walmart WMT (LSTM probabiliste)
+          Suivi des expériences MLflow · EuroSAT (CNN) &amp; Walmart WMT (GARCH-LSTM)
         </p>
         <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900">
           Analyse des modèles et validation expérimentale
@@ -248,13 +277,53 @@ export function AnalysisPage({data, loading}: AnalysisPageProps) {
       <section className="space-y-6 pt-4 border-t border-slate-200">
         <div>
           <h2 className="font-display text-xl font-semibold text-slate-900">
-            2. Prévision financière Walmart (LSTM probabiliste · WMT)
+            2. Prévision financière Walmart ({walmartData?.model?.name || 'GARCH-LSTM'} · WMT)
           </h2>
           <p className="text-sm text-slate-600 mt-1">
             Évaluation de la calibration probabiliste par Negative Log-Likelihood (NLL) face au
             modèle constant de référence, et justification de l’abandon des modèles déterministes.
           </p>
         </div>
+
+        {/* Métriques issues du bloc model.evaluation du serveur WMT si disponibles */}
+        {walmartData?.model && (
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-display text-base font-semibold text-slate-900">
+                Métriques retournées par le modèle déployé ({walmartData.model.name})
+              </h3>
+              {walmartData.model.disclaimer && (
+                <span className="text-xs text-slate-500">{walmartData.model.disclaimer}</span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">NLL_val</div>
+                <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
+                  {formatEvalVal(liveEval?.NLL_val)}
+                </div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">NLL_test</div>
+                <div className="font-mono text-xl font-bold text-blue-700 tabular-nums mt-1">
+                  {formatEvalVal(liveEval?.NLL_test)}
+                </div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">NLL_test_constante</div>
+                <div className="font-mono text-xl font-bold text-slate-700 tabular-nums mt-1">
+                  {formatEvalVal(liveEval?.NLL_test_constante)}
+                </div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">couverture_bande_80_test</div>
+                <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
+                  {formatCoverage(liveEval?.couverture_bande_80_test)}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Tableau MLflow Walmart */}
         <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
@@ -314,8 +383,7 @@ export function AnalysisPage({data, loading}: AnalysisPageProps) {
                 Prévision contre réalité sur le jeu de test (Étape 1)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Vérification hors-échantillon : le cours réel reste contenu dans la bande à 80 %
-                sur 81,4 % des séances observées.
+                Vérification hors-échantillon : le cours réel reste contenu dans la bande à 80 %.
               </p>
             </div>
             <div className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">

@@ -197,12 +197,18 @@ export function WalmartChart(props: WalmartChartProps) {
             <span>{props.mode === 'backtest' ? 'Cours réel (jeu de test)' : 'Historique WMT (6 mois)'}</span>
           </span>
           <span className="inline-flex items-center gap-2">
-            <span className="w-4 h-0.5 bg-red-600 inline-block" />
-            <span>Trajectoire centrale (LSTM)</span>
+            <span className="w-4 h-3 bg-rose-500/25 border border-rose-500 inline-block rounded-xs" />
+            <span className="font-medium text-slate-800">Bande à 80 % (amplitude prévue)</span>
           </span>
           <span className="inline-flex items-center gap-2">
-            <span className="w-4 h-3 bg-rose-500/20 border border-rose-400/70 inline-block rounded-xs" />
-            <span>Bande à 80 % (incertitude)</span>
+            <span
+              className={`w-4 h-0.5 inline-block ${
+                props.mode === 'forecast' ? 'border-t-2 border-dashed border-red-600' : 'bg-red-600'
+              }`}
+            />
+            <span>
+              {props.mode === 'forecast' ? 'Repère plat (dernier cours)' : 'Trajectoire centrale'}
+            </span>
           </span>
         </div>
 
@@ -212,14 +218,14 @@ export function WalmartChart(props: WalmartChartProps) {
             {activePoint.actual !== undefined && (
               <span className="ml-3">Cours : ${activePoint.actual.toFixed(2)}</span>
             )}
-            {activePoint.central !== undefined && (
-              <span className="ml-3 text-red-700 font-semibold">
-                Prév. : ${activePoint.central.toFixed(2)}
+            {activePoint.lower80 !== undefined && activePoint.upper80 !== undefined && (
+              <span className="ml-3 text-rose-700 font-semibold">
+                Bande 80 % : [${activePoint.lower80.toFixed(2)} – ${activePoint.upper80.toFixed(2)}]
               </span>
             )}
-            {activePoint.lower80 !== undefined && activePoint.upper80 !== undefined && (
+            {activePoint.central !== undefined && (
               <span className="ml-3 text-slate-600">
-                [${activePoint.lower80.toFixed(2)} – ${activePoint.upper80.toFixed(2)}]
+                Repère : ${activePoint.central.toFixed(2)}
               </span>
             )}
           </div>
@@ -305,13 +311,13 @@ export function WalmartChart(props: WalmartChartProps) {
           )}
 
           {/* Bande rose à 80 % */}
-          {bandAreaPath && <path d={bandAreaPath} fill="rgba(244, 63, 94, 0.16)" />}
+          {bandAreaPath && <path d={bandAreaPath} fill="rgba(244, 63, 94, 0.22)" />}
           {upperDashPath && (
             <path
               d={upperDashPath}
               fill="none"
-              stroke="#FB7185"
-              strokeWidth="1"
+              stroke="#E11D48"
+              strokeWidth="1.4"
               strokeDasharray="3 3"
             />
           )}
@@ -319,8 +325,8 @@ export function WalmartChart(props: WalmartChartProps) {
             <path
               d={lowerDashPath}
               fill="none"
-              stroke="#FB7185"
-              strokeWidth="1"
+              stroke="#E11D48"
+              strokeWidth="1.4"
               strokeDasharray="3 3"
             />
           )}
@@ -337,13 +343,14 @@ export function WalmartChart(props: WalmartChartProps) {
             />
           )}
 
-          {/* Trajectoire centrale rouge */}
+          {/* Repère central plat (dernier cours) / trajectoire centrale */}
           {centralPath && (
             <path
               d={centralPath}
               fill="none"
               stroke="#DC2626"
-              strokeWidth="2.2"
+              strokeWidth={props.mode === 'forecast' ? '1.6' : '2.2'}
+              strokeDasharray={props.mode === 'forecast' ? '5 4' : undefined}
               strokeLinejoin="round"
               strokeLinecap="round"
             />

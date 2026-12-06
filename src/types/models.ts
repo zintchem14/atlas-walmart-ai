@@ -29,18 +29,33 @@ export interface WalmartForecastPoint {
   upper80: number;
 }
 
+export interface WalmartModelEvaluation {
+  NLL_val?: number;
+  NLL_test?: number;
+  NLL_test_constante?: number;
+  couverture_bande_80_test?: number;
+  [key: string]: number | string | null | undefined;
+}
+
+export interface WalmartModelInfo {
+  name: string;
+  evaluation: WalmartModelEvaluation;
+  disclaimer: string;
+}
+
 export interface WalmartForecastData {
   ticker: string;
+  model?: WalmartModelInfo;
   lastPrice: number;
   dailyChangePct: number;
   lastDataDate: string;
-  dataSource: 'yfinance' | 'cache_jour' | 'csv_secours' | 'fastapi';
+  dataSource: 'yfinance' | 'cache_jour' | 'csv_secours' | 'fastapi' | string;
   usingFallbackCsv: boolean;
   earningsInWindow: boolean;
-  nextEarningsDate: string;
+  nextEarningsDate: string | null;
   dailySigmaPct: number;
   dailySigmaUsd: number;
-  volatilityRegime: 'Calme' | 'Normal' | 'Agité';
+  volatilityRegime: 'Calme' | 'Normal' | 'Agité' | string;
   volatilityRatio: number;
   expectedRange20d: {
     low: number;

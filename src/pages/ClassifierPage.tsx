@@ -134,11 +134,15 @@ export function ClassifierPage() {
             imageDataUrl,
           }),
         });
-        if (!res.ok) throw new Error('Échec de l’inférence sur le serveur.');
+        if (!res.ok) {
+          const errPayload = (await res.json().catch(() => ({}))) as {detail?: string; error?: string};
+          throw new Error(errPayload.detail || errPayload.error || `Échec de l’inférence (HTTP ${res.status}).`);
+        }
         const data = (await res.json()) as ClassificationResult;
         setResult(data);
         setComparison((prev) => ({...(prev || {}), [modelId]: data}) as Record<CnnModelId, ClassificationResult>);
       } catch (err) {
+        setResult(null);
         setErrorMsg(err instanceof Error ? err.message : 'Erreur inattendue');
       } finally {
         setLoading(false);
@@ -167,6 +171,10 @@ export function ClassifierPage() {
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({pixels, width: 64, height: 64, modelId: mid, imageDataUrl}),
           });
+          if (!r.ok) {
+            const errPayload = (await r.json().catch(() => ({}))) as {detail?: string; error?: string};
+            throw new Error(errPayload.detail || errPayload.error || `Échec comparaison (HTTP ${r.status}).`);
+          }
           return (await r.json()) as ClassificationResult;
         }),
       );

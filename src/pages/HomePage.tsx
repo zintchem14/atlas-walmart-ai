@@ -1,9 +1,11 @@
-import {ArrowRight} from 'lucide-react';
+import {AlertCircle, ArrowRight} from 'lucide-react';
 import type {PageId, WalmartForecastData} from '../types/models';
 
 interface HomePageProps {
   onNavigate: (page: PageId) => void;
   walmartData: WalmartForecastData | null;
+  walmartLoading: boolean;
+  walmartError: string | null;
 }
 
 const SAMPLE_TILES = [
@@ -29,20 +31,31 @@ const SAMPLE_TILES = [
   },
 ];
 
-export function HomePage({onNavigate, walmartData}: HomePageProps) {
+function formatCoverage(val: number | string | null | undefined): string | null {
+  if (val === null || val === undefined || val === '') return null;
+  const num = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(num)) return null;
+  const pct = num > 0 && num <= 1 ? num * 100 : num;
+  return `${pct.toFixed(1)} %`;
+}
+
+export function HomePage({onNavigate, walmartData, walmartLoading, walmartError}: HomePageProps) {
+  const coverageDisplay = formatCoverage(walmartData?.model?.evaluation?.couverture_bande_80_test);
+  const nllTest = walmartData?.model?.evaluation?.NLL_test;
+
   return (
     <div className="space-y-10">
       <section className="max-w-3xl space-y-3">
         <p className="text-xs font-medium text-slate-500">
-          Vision par ordinateur EuroSAT · Prévision probabiliste WMT · Journalisation MLflow
+          Vision par ordinateur EuroSAT · Prévision d’amplitude WMT · Journalisation MLflow
         </p>
         <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
           Plateforme d’inférence et d’évaluation des modèles PyTorch
         </h1>
         <p className="text-base text-slate-600 leading-relaxed">
           Explorez la classification d’images satellites par réseaux convolutifs avec cartes Grad-CAM,
-          la prévision d’amplitude boursière Walmart à 20 jours par LSTM, et la synthèse comparative
-          des expériences MLflow.
+          la prévision d’amplitude boursière Walmart à 20 jours par GARCH-LSTM, et la synthèse
+          comparative des expériences MLflow.
         </p>
       </section>
 
@@ -115,7 +128,7 @@ export function HomePage({onNavigate, walmartData}: HomePageProps) {
               </span>
             </div>
 
-            {/* Aperçu graphique trajectoire + bande 80 % */}
+            {/* Aperçu graphique repère plat + bande 80 % */}
             <div className="h-28 w-full bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex items-center">
               <svg viewBox="0 0 420 90" className="w-full h-full overflow-visible">
                 <line x1="0" y1="70" x2="420" y2="70" stroke="#E2E8F0" strokeWidth="1" />
@@ -123,11 +136,11 @@ export function HomePage({onNavigate, walmartData}: HomePageProps) {
                 <line x1="275" y1="8" x2="275" y2="82" stroke="#94A3B8" strokeWidth="1" strokeDasharray="3 3" />
                 {/* Bande rose à 80 % */}
                 <path
-                  d="M 275 34 L 410 14 L 410 58 Z"
-                  fill="rgba(244, 63, 94, 0.2)"
+                  d="M 275 34 L 410 14 L 410 54 Z"
+                  fill="rgba(244, 63, 94, 0.22)"
                 />
-                <line x1="275" y1="34" x2="410" y2="14" stroke="#FB7185" strokeWidth="1" strokeDasharray="3 3" />
-                <line x1="275" y1="34" x2="410" y2="58" stroke="#FB7185" strokeWidth="1" strokeDasharray="3 3" />
+                <line x1="275" y1="34" x2="410" y2="14" stroke="#E11D48" strokeWidth="1.2" strokeDasharray="3 3" />
+                <line x1="275" y1="34" x2="410" y2="54" stroke="#E11D48" strokeWidth="1.2" strokeDasharray="3 3" />
                 {/* Historique */}
                 <path
                   d="M 10 68 L 45 64 L 82 66 L 118 55 L 155 58 L 195 47 L 235 42 L 275 34"
@@ -136,30 +149,47 @@ export function HomePage({onNavigate, walmartData}: HomePageProps) {
                   strokeWidth="2"
                   strokeLinejoin="round"
                 />
-                {/* Trajectoire centrale rouge */}
-                <line x1="275" y1="34" x2="410" y2="33" stroke="#DC2626" strokeWidth="2.2" />
+                {/* Repère plat au dernier cours */}
+                <line x1="275" y1="34" x2="410" y2="34" stroke="#DC2626" strokeWidth="1.6" strokeDasharray="5 4" />
               </svg>
             </div>
 
             <p className="text-sm text-slate-600 leading-relaxed">
-              Historique sur 6 mois prolongé par la trajectoire centrale et la bande d’incertitude à
-              80 % générées par le LSTM probabiliste, avec détection de la fenêtre des résultats
+              Historique sur 6 mois prolongé par la bande d’amplitude à 80 % autour du dernier cours
+              de clôture, générée par le modèle probabiliste GARCH-LSTM avec suivi des résultats
               trimestriels.
             </p>
           </div>
 
           <div className="mt-8 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div className="text-xs text-slate-500">
-                Meilleur modèle : LSTM prob. (couverture bande 80 %)
-              </div>
-              <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
-                81,4 %
-                <span className="text-xs font-normal text-slate-500 ml-2">
-                  NLL test -2,84
-                  {walmartData ? ` · Dernier cours $${walmartData.lastPrice.toFixed(2)}` : ''}
-                </span>
-              </div>
+            <div className="min-w-0">
+              {walmartLoading && !walmartData && (
+                <div className="text-sm text-slate-500">Chargement de la prévision WMT…</div>
+              )}
+
+              {walmartError && !walmartData && (
+                <div className="flex items-start gap-2 text-xs text-red-700 max-w-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="leading-snug">{walmartError}</span>
+                </div>
+              )}
+
+              {walmartData && (
+                <>
+                  <div className="text-xs text-slate-500">
+                    {walmartData.model?.name
+                      ? `${walmartData.model.name} · Fourchette 20j (80 %)`
+                      : 'Fourchette attendue à 20 jours (80 %)'}
+                  </div>
+                  <div className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
+                    ${walmartData.expectedRange20d.low.toFixed(2)} – ${walmartData.expectedRange20d.high.toFixed(2)}
+                    <span className="text-xs font-normal text-slate-500 ml-2">
+                      {coverageDisplay ? `Couv. ${coverageDisplay}` : `σ ${walmartData.dailySigmaPct.toFixed(2)} %`}
+                      {typeof nllTest === 'number' ? ` · NLL ${nllTest.toFixed(2)}` : ''}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
             <button
