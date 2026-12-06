@@ -1,0 +1,6 @@
+{
+  "name": "Atlas & Signal",
+  "description": "Application d'analyse PyTorch : classification d'images satellites EuroSAT avec Grad-CAM et prévision probabiliste de l'action Walmart (WMT) par LSTM.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
