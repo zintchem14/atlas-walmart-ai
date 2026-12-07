@@ -1,6 +1,6 @@
-# Backend Python FastAPI (100 % CPU · PyTorch)
+# Backend & Application Streamlit (100 % CPU · PyTorch)
 
-Le serveur Python est entièrement configuré pour fonctionner **sur CPU** (sans GPU ni CUDA) sur Railway, Render, Google Cloud Run, Hugging Face (Docker CPU ou Gradio CPU), ou en local.
+Ce dossier fonctionne **100 % sur CPU** sans GPU ni carte bancaire, soit directement en **application tout-en-un sur Streamlit Community Cloud**, soit en **API FastAPI** (`main:app`).
 
 ## Fichiers attendus dans `backend/weights/`
 
@@ -14,17 +14,20 @@ Le serveur Python est entièrement configuré pour fonctionner **sur CPU** (sans
 - `backend/weights/best_lstm_prob2.pth` — Modèle `LSTMProb2` (amplitude à 80 %)
 - `backend/weights/walmart_config.json` — Configuration complète du notebook + paramètres `scaler` (`center`, `scale`)
 
-## Démarrage local (CPU)
+## Option recommandée (Gratuite, sans carte bancaire) : Streamlit Community Cloud (CPU)
+1. Poussez ce dépôt sur GitHub avec vos poids dans `backend/weights/`.
+2. Allez sur [share.streamlit.io](https://share.streamlit.io) → **Create app** → sélectionnez votre dépôt GitHub.
+3. Indiquez **Main file path** : `backend/streamlit_app.py`.
+4. Cliquez sur **Deploy** (Streamlit installe automatiquement `backend/requirements.txt` avec PyTorch CPU).
+
+### Lancement Streamlit en local (CPU)
 ```bash
-cd backend
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn main:app --host 0.0.0.0 --port 7860
+pip install -r backend/requirements.txt
+streamlit run backend/streamlit_app.py
 ```
 
-## Démarrage avec interface Gradio optionnelle (CPU)
+## Option API FastAPI seule (CPU)
 ```bash
-python app.py
+cd backend
+uvicorn main:app --host 0.0.0.0 --port 7860
 ```
-`app.py` monte Gradio sur `/` et expose directement l'API JSON sur `/api/health`, `/api/classify`, `/api/walmart/forecast` et `/api/analysis`.

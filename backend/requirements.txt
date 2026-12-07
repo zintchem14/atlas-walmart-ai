@@ -1,4 +1,6 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
+streamlit>=1.38.0
+plotly>=5.22.0
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
 python-multipart>=0.0.9
@@ -7,5 +9,4 @@ pillow>=10.3.0
 numpy>=1.26.0
 pandas>=2.2.0
 yfinance>=0.2.40
-gradio>=5.0.0
 joblib>=1.4.0
