@@ -11,9 +11,10 @@ export interface ClassificationResult {
   probabilities: Record<EuroSatClass, number>;
   lowConfidenceAlert: boolean;
   riverCropConfusion: boolean;
-  gradcamGrid: number[][]; // 64x64 normalized [0..1]
+  gradcamGrid?: number[][]; // 64x64 normalized [0..1]
   gradcamBase64?: string;
   inferenceMs?: number;
+  source?: 'fastapi' | 'gradio' | string;
 }
 
 export interface WalmartHistoryPoint {

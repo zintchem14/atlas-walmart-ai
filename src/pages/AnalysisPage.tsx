@@ -1,4 +1,4 @@
-import {AlertCircle, AlertTriangle, CheckCircle2} from 'lucide-react';
+import {AlertTriangle, CheckCircle2} from 'lucide-react';
 import {useState} from 'react';
 import {WalmartChart} from '../components/WalmartChart';
 import type {AnalysisPayload, CnnModelId, WalmartForecastData} from '../types/models';
@@ -36,14 +36,57 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
     );
   }
 
+  const liveEval = walmartData?.model?.evaluation;
+
   if (error && !data) {
     return (
-      <div role="alert" className="bg-white border border-red-200 rounded-xl p-6 space-y-2">
-        <div className="flex items-center gap-2 text-red-700 font-semibold">
-          <AlertCircle className="w-5 h-5" />
-          <span>Analyse des modèles indisponible</span>
+      <div className="space-y-6">
+        <div role="alert" className="bg-white border border-amber-200 rounded-xl p-6 space-y-2">
+          <div className="flex items-center gap-2 text-amber-800 font-semibold">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <span>Synthèse complète indisponible depuis cet endpoint</span>
+          </div>
+          <p className="text-sm text-slate-700">{error}</p>
         </div>
-        <p className="text-sm text-slate-700">{error}</p>
+
+        {walmartData?.model && (
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="font-display text-base font-semibold text-slate-900">
+                Métriques retournées par le modèle déployé ({walmartData.model.name})
+              </h3>
+              {walmartData.model.disclaimer && (
+                <span className="text-xs text-slate-500">{walmartData.model.disclaimer}</span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">NLL_val</div>
+                <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
+                  {formatEvalVal(liveEval?.NLL_val)}
+                </div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">NLL_test</div>
+                <div className="font-mono text-xl font-bold text-blue-700 tabular-nums mt-1">
+                  {formatEvalVal(liveEval?.NLL_test)}
+                </div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">NLL_test_constante</div>
+                <div className="font-mono text-xl font-bold text-slate-700 tabular-nums mt-1">
+                  {formatEvalVal(liveEval?.NLL_test_constante)}
+                </div>
+              </div>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                <div className="text-xs text-slate-500">couverture_bande_80_test</div>
+                <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-1">
+                  {formatCoverage(liveEval?.couverture_bande_80_test)}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -53,7 +96,6 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
   const activeCnn =
     data.cnnModels.find((m) => m.id === selectedMatrixModel) ?? data.cnnModels[0];
   const matrixMax = Math.max(...activeCnn.confusionMatrix.flat());
-  const liveEval = walmartData?.model?.evaluation;
 
   return (
     <div className="space-y-10">
@@ -84,7 +126,7 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
             <h3 className="font-display text-base font-semibold text-slate-900">
               Tableau comparatif MLflow des 3 CNN
             </h3>
-            <span className="text-xs font-mono text-slate-500">Jeu de test : 2 300 tuiles</span>
+            <span className="text-xs font-mono text-slate-500">Jeu de validation : 1 650 tuiles</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -97,8 +139,8 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
                   <th className="py-2.5 text-right font-medium">Recall River</th>
                   <th className="py-2.5 text-right font-medium">F1 macro</th>
                   <th className="py-2.5 text-right font-medium">Bruit σ=0,05</th>
-                  <th className="py-2.5 text-right font-medium">Bruit σ=0,10</th>
-                  <th className="py-2.5 text-right font-medium">Flou / Rot.</th>
+                  <th className="py-2.5 text-right font-medium">Sans bleu</th>
+                  <th className="py-2.5 text-right font-medium">Flou 3×3</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -117,22 +159,22 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
                         <div className="text-slate-500">{row.lossAndOptimizer}</div>
                       </td>
                       <td className="py-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                        {row.accuracy.toFixed(1)} %
+                        {row.accuracy.toFixed(2)} %
                       </td>
                       <td className="py-3 text-right font-mono font-semibold text-blue-700 tabular-nums">
-                        {row.riverRecall.toFixed(1)} %
+                        {row.riverRecall.toFixed(2)} %
                       </td>
                       <td className="py-3 text-right font-mono text-slate-700 tabular-nums">
-                        {row.macroF1.toFixed(1)} %
+                        {row.macroF1.toFixed(2)} %
                       </td>
                       <td className="py-3 text-right font-mono text-slate-700 tabular-nums">
-                        {row.noiseSigma05Acc.toFixed(1)} %
+                        {row.noiseSigma05Acc.toFixed(2)} %
                       </td>
                       <td className="py-3 text-right font-mono text-slate-700 tabular-nums">
-                        {row.noiseSigma10Acc.toFixed(1)} %
+                        {row.noiseSigma10Acc.toFixed(2)} %
                       </td>
                       <td className="py-3 text-right font-mono text-slate-700 tabular-nums">
-                        {row.blurRotationAcc.toFixed(1)} %
+                        {row.blurRotationAcc.toFixed(2)} %
                       </td>
                     </tr>
                   );
@@ -149,7 +191,7 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="font-display text-base font-semibold text-slate-900">
-                  Matrice de confusion (jeu de test)
+                  Matrice de confusion (jeu de validation)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Lignes : vérité terrain · Colonnes : prédiction du modèle
@@ -200,8 +242,8 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
                         const intensity = val / Math.max(1, matrixMax);
                         const bg = isDiag
                           ? `rgba(29, 78, 216, ${0.12 + intensity * 0.72})`
-                          : val > 25
-                            ? `rgba(217, 119, 6, ${0.14 + (val / 100) * 0.4})`
+                          : val > 10
+                            ? `rgba(217, 119, 6, ${0.14 + (val / 30) * 0.4})`
                             : `rgba(148, 163, 184, ${val > 0 ? 0.1 : 0.03})`;
                         const textCls =
                           isDiag && intensity > 0.45 ? 'text-white font-bold' : 'text-slate-900 font-medium';
@@ -222,10 +264,10 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              Observation clé : la Focal Loss du CNN n°2 réduit les confusions asymétriques entre{' '}
+              Observation clé : la confusion principale reste asymétrique entre{' '}
               <span className="font-semibold text-slate-800">River</span> et{' '}
-              <span className="font-semibold text-slate-800">PermanentCrop</span> (passant de 78
-              faux classements sur le CNN n°1 à 34 sur le CNN n°2).
+              <span className="font-semibold text-slate-800">PermanentCrop</span> (17 images River
+              classées en PermanentCrop sur CNN n°1), très dépendante du canal bleu.
             </p>
           </div>
 
@@ -236,7 +278,7 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
                 Tests de perturbation
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Dégradation de la précision globale (%) sous bruit gaussien et géométrie
+                Dégradation de la précision (%) sous luminosité, flou, bruit gaussien et suppression du bleu
               </p>
             </div>
 
@@ -260,8 +302,8 @@ export function AnalysisPage({data, loading, error, walmartData}: AnalysisPagePr
                             style={{width: `${item.val}%`}}
                           />
                         </div>
-                        <span className="w-12 text-right font-mono tabular-nums text-slate-800">
-                          {item.val.toFixed(1)} %
+                        <span className="w-14 text-right font-mono tabular-nums text-slate-800">
+                          {item.val.toFixed(2)} %
                         </span>
                       </div>
                     ))}

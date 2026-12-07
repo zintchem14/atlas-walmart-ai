@@ -98,7 +98,7 @@ export function HomePage({onNavigate, walmartData, walmartLoading, walmartError}
             <div>
               <div className="text-xs text-slate-500">Précision du meilleur modèle (CNN n°2)</div>
               <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
-                94,2 %
+                98,48 %
                 <span className="text-xs font-normal text-slate-500 ml-2">
                   GELU · Focal Loss · AdamW
                 </span>

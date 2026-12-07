@@ -1,16 +1,16 @@
 """
-Module Prévision Walmart (WMT) :
-- Charge best_lstm_prob2.pth, le scaler et la configuration (variables, sigma, dates de résultats)
-- Télécharge les derniers cours avec yfinance avec cache journalier + repli CSV
-- Exécute exactement le même calcul des variables que le notebook d'entraînement
+Module Prévision Walmart (WMT) 100 % CPU : GARCH-LSTM (`best_lstm_prob2.pth`).
+Le modèle prédit l'amplitude des mouvements (bande d'incertitude à 80 %), pas la direction :
+la trajectoire centrale reste au dernier cours.
+Les variables sont calculées comme dans le notebook (fichier `walmart_config.json`).
 """
 
 from __future__ import annotations
 
 import json
 import math
-import pickle
-from datetime import date, datetime, timedelta
+import os
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,238 +20,388 @@ import torch
 import torch.nn as nn
 import yfinance as yf
 
+# À compléter chaque année (fermetures de la Bourse de New York)
+JOURS_FERIES_NYSE = {
+    date.fromisoformat(d)
+    for d in (
+        "2026-11-26",
+        "2026-12-25",
+        "2027-01-01",
+        "2027-01-18",
+        "2027-02-15",
+        "2027-03-26",
+        "2027-05-31",
+        "2027-06-18",
+        "2027-07-05",
+        "2027-09-06",
+        "2027-11-25",
+        "2027-12-24",
+    )
+}
 
-class ProbLSTM(nn.Module):
-    """LSTM probabiliste prédisant (mu, log_sigma) pour l'amplitude des rendements."""
+TICKERS_AUX = {
+    "GSPC": "^GSPC",
+    "XLP": "XLP",
+    "TGT": "TGT",
+    "COST": "COST",
+    "VIX": "^VIX",
+    "TNX": "^TNX",
+}
 
-    def __init__(self, input_size: int, hidden_size: int = 64, num_layers: int = 2) -> None:
+CLES_OBLIGATOIRES = (
+    "features",
+    "colonnes_mises_a_l_echelle",
+    "lookback",
+    "horizon",
+    "sigma_wmt",
+    "z_80",
+    "garch",
+    "resultats_trimestriels",
+    "jours_avant_resultats_plafond",
+    "resultats_dans_20j_seuil_jours",
+    "architecture",
+    "n_features",
+)
+
+
+class PrevisionIndisponible(RuntimeError):
+    """La prévision ne peut pas être calculée honnêtement (données ou configuration manquantes)."""
+
+
+class LSTMProb2(nn.Module):
+    """Même architecture que dans le notebook : 1 couche LSTM, 1 moyenne, 1 log-volatilité."""
+
+    def __init__(self, n_features: int, hidden: int = 16, horizon: int = 20, dropout: float = 0.3) -> None:
         super().__init__()
-        self.lstm = nn.LSTM(
-            input_size=input_size,
-            hidden_size=hidden_size,
-            num_layers=num_layers,
-            batch_first=True,
-            dropout=0.2,
-        )
-        self.head = nn.Sequential(
-            nn.Linear(hidden_size, 32),
-            nn.GELU(),
-            nn.Linear(32, 2),
-        )
+        self.lstm = nn.LSTM(n_features, hidden, batch_first=True)
+        self.drop = nn.Dropout(dropout)
+        self.mu = nn.Linear(hidden, 1)
+        self.logsig = nn.Linear(hidden, 1)
+        self.horizon = horizon
 
     def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         out, _ = self.lstm(x)
-        params = self.head(out[:, -1, :])
-        mu = params[:, 0]
-        sigma = torch.nn.functional.softplus(params[:, 1]) + 1e-4
-        return mu, sigma
+        h = self.drop(out[:, -1, :])
+        return self.mu(h).expand(-1, self.horizon), self.logsig(h)
 
 
-def compute_walmart_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Calcul unique et déterministe des variables, identique au notebook."""
-    feat = df.copy()
-    feat["log_ret"] = np.log(feat["Close"] / feat["Close"].shift(1))
-    feat["vol_5"] = feat["log_ret"].rolling(5).std()
-    feat["vol_20"] = feat["log_ret"].rolling(20).std()
-    feat["ema_12"] = feat["Close"].ewm(span=12, adjust=False).mean()
-    feat["ema_26"] = feat["Close"].ewm(span=26, adjust=False).mean()
-    feat["macd_rel"] = (feat["ema_12"] - feat["ema_26"]) / feat["Close"]
+def _lire_json(path: Path) -> dict[str, Any]:
+    octets = path.read_bytes()
+    for enc in ("utf-8", "cp1252", "latin-1"):
+        try:
+            return json.loads(octets.decode(enc))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            continue
+    raise PrevisionIndisponible(f"Fichier illisible : {path.name}")
 
-    delta = feat["Close"].diff()
+
+def _vers_dates(index_like: Any) -> pd.DatetimeIndex:
+    """Index de dates naïves (sans heure ni fuseau), même si les décalages horaires sont mélangés."""
+    idx = pd.Index(index_like)
+    if isinstance(idx, pd.DatetimeIndex):
+        if idx.tz is not None:
+            idx = idx.tz_convert("America/New_York").tz_localize(None)
+        return idx.normalize()
+    texte = idx.astype(str)
+    if pd.Series(texte).str.contains(r"[+-]\d{2}:\d{2}$").any():
+        converti = pd.to_datetime(texte, utc=True).tz_convert("America/New_York").tz_localize(None)
+        return pd.DatetimeIndex(converti).normalize()
+    return pd.DatetimeIndex(pd.to_datetime(texte)).normalize()
+
+
+def _prochains_jours_bourse(dernier: date, n: int) -> list[date]:
+    jours: list[date] = []
+    cur = dernier
+    while len(jours) < n:
+        cur += timedelta(days=1)
+        if cur.weekday() < 5 and cur not in JOURS_FERIES_NYSE:
+            jours.append(cur)
+    return jours
+
+
+def _garch_logvol(rendements: pd.Series, p: dict[str, float]) -> pd.Series:
+    """GARCH(1,1) à paramètres figés (rendements en %), même récurrence que la bibliothèque arch."""
+    r = (rendements * 100.0).dropna()
+    mu, omega, alpha, beta = p["mu"], p["omega"], p["alpha[1]"], p["beta[1]"]
+    e2 = (r.to_numpy() - mu) ** 2
+    n = len(e2)
+    tau = min(75, n)
+    w = 0.94 ** np.arange(tau)
+    w = w / w.sum()
+    backcast = float((w * e2[:tau]).sum())
+    sigma2 = np.empty(n)
+    for t in range(n):
+        e_prev = backcast if t == 0 else e2[t - 1]
+        s_prev = backcast if t == 0 else sigma2[t - 1]
+        sigma2[t] = omega + alpha * e_prev + beta * s_prev
+    return pd.Series(0.5 * np.log(sigma2), index=r.index).reindex(rendements.index)
+
+
+def calculer_variables(marche: pd.DataFrame, cfg: dict[str, Any]) -> pd.DataFrame:
+    """Reproduit exactement les 24 variables du notebook."""
+    close = marche["Close"]
+    f = pd.DataFrame(index=marche.index)
+    f["LogReturn"] = np.log(close).diff()
+    f["HL_Range"] = (marche["High"] - marche["Low"]) / close
+    f["Vol20"] = f["LogReturn"].rolling(20).std()
+    vol = marche["Volume"]
+    f["Rel_Volume"] = vol / vol.rolling(20).mean()
+    f["Dist_MA5"] = close / close.rolling(5).mean() - 1
+    f["Dist_MA20"] = close / close.rolling(20).mean() - 1
+    f["Mom_5"] = np.log(close / close.shift(5))
+
+    delta = close.diff()
     gain = delta.clip(lower=0).rolling(14).mean()
-    loss = (-delta.clip(upper=0)).rolling(14).mean()
-    rs = gain / (loss + 1e-8)
-    feat["rsi_14"] = (100.0 - 100.0 / (1.0 + rs)) / 100.0
+    perte = (-delta.clip(upper=0)).rolling(14).mean()
+    f["RSI14"] = 100 - 100 / (1 + gain / (perte + 1e-8))
 
-    vol_mean = feat["Volume"].rolling(20).mean()
-    vol_std = feat["Volume"].rolling(20).std() + 1e-8
-    feat["vol_z"] = (feat["Volume"] - vol_mean) / vol_std
+    for cle in ("GSPC", "XLP", "TGT", "COST"):
+        f[f"Ret_{cle}"] = np.log(marche[cle]).diff()
+    f["Rel_XLP"] = f["LogReturn"] - f["Ret_XLP"]
+    f["Rel_GSPC"] = f["LogReturn"] - f["Ret_GSPC"]
+    f["VIX"] = marche["VIX"]
+    f["VIX_diff"] = marche["VIX"].diff()
+    f["TNX_diff"] = marche["TNX"].diff()
 
-    tr = pd.concat(
-        [
-            feat["High"] - feat["Low"],
-            (feat["High"] - feat["Close"].shift(1)).abs(),
-            (feat["Low"] - feat["Close"].shift(1)).abs(),
-        ],
-        axis=1,
-    ).max(axis=1)
-    feat["atr_rel"] = tr.rolling(14).mean() / feat["Close"]
-    return feat.dropna()
+    jour_semaine, mois = f.index.dayofweek, f.index.month
+    f["dow_sin"] = np.sin(2 * np.pi * jour_semaine / 5)
+    f["dow_cos"] = np.cos(2 * np.pi * jour_semaine / 5)
+    f["month_sin"] = np.sin(2 * np.pi * (mois - 1) / 12)
+    f["month_cos"] = np.cos(2 * np.pi * (mois - 1) / 12)
 
+    # Résultats trimestriels : prochain résultat strictement après la date, plafonné
+    dates_res = pd.DatetimeIndex(
+        sorted(
+            {
+                pd.Timestamp(d)
+                for d in list(cfg["resultats_trimestriels"]) + list(cfg.get("resultats_a_venir", []))
+            }
+        )
+    )
+    pos = dates_res.searchsorted(f.index, side="right")
+    prochain = pd.Series([dates_res[p] if p < len(dates_res) else pd.NaT for p in pos], index=f.index)
+    d_next = (prochain - f.index.to_series()).dt.days.fillna(90).clip(upper=cfg["jours_avant_resultats_plafond"])
+    f["Jours_avant_resultats"] = d_next.astype(float)
+    f["Resultats_dans_20j"] = (d_next <= cfg["resultats_dans_20j_seuil_jours"]).astype(int)
 
-def next_trading_days(start_date: date, n_days: int = 20) -> list[date]:
-    days: list[date] = []
-    cur = start_date
-    while len(days) < n_days:
-        cur = cur + timedelta(days=1)
-        if cur.weekday() < 5:
-            days.append(cur)
-    return days
+    f["GARCH_logvol"] = _garch_logvol(f["LogReturn"], cfg["garch"]["parametres"])
+    return f
 
 
 class WalmartForecastService:
     def __init__(self, weights_dir: Path, data_dir: Path) -> None:
-        self.weights_dir = weights_dir
-        self.data_dir = data_dir
-        self.cache_csv = data_dir / "wmt_cache.csv"
-        self.cache_meta = data_dir / "wmt_cache_meta.json"
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.weights_dir = Path(weights_dir)
+        self.data_dir = Path(data_dir)
+        self.cache_csv = self.data_dir / "wmt_marche_cache.csv"
+        self.cache_meta = self.data_dir / "wmt_marche_cache_meta.json"
+        self.device = torch.device("cpu")
+        torch.set_num_threads(max(1, min(4, os.cpu_count() or 2)))
 
-        cfg_path = weights_dir / "walmart_config.json"
-        if cfg_path.exists():
-            self.config = json.loads(cfg_path.read_text(encoding="utf-8"))
-        else:
-            self.config = {
-                "features": ["log_ret", "vol_5", "vol_20", "macd_rel", "rsi_14", "vol_z", "atr_rel"],
-                "seq_len": 30,
-                "sigma_base": 0.0132,
-                "earnings_dates": [
-                    "2026-02-19", "2026-05-14", "2026-08-20", "2026-11-19",
-                    "2027-02-18", "2027-05-20", "2027-08-19", "2027-11-18",
-                ],
-            }
+        cfg_path = self.weights_dir / "walmart_config.json"
+        if not cfg_path.exists():
+            raise PrevisionIndisponible("walmart_config.json introuvable dans weights/.")
+        self.cfg = _lire_json(cfg_path)
+        manque = [k for k in CLES_OBLIGATOIRES if k not in self.cfg]
+        if manque:
+            raise PrevisionIndisponible(f"Configuration incomplète, clés manquantes : {manque}")
+        if len(self.cfg["features"]) != int(self.cfg["n_features"]):
+            raise PrevisionIndisponible("Le nombre de variables ne correspond pas à la configuration.")
 
-        self.scaler = None
-        for scaler_name in ("scaler.pkl", "scaler.joblib"):
-            scaler_path = weights_dir / scaler_name
-            if scaler_path.exists():
-                try:
-                    import joblib
-                    self.scaler = joblib.load(scaler_path)
-                except Exception:
-                    with scaler_path.open("rb") as f:
-                        self.scaler = pickle.load(f)
-                break
-
-        self.model = ProbLSTM(input_size=len(self.config["features"])).to(self.device)
-        ckpt = weights_dir / "best_lstm_prob2.pth"
-        if ckpt.exists():
-            state = torch.load(ckpt, map_location=self.device, weights_only=True)
-            if isinstance(state, dict) and "model_state_dict" in state:
-                state = state["model_state_dict"]
-            self.model.load_state_dict(state)
+        arch = self.cfg["architecture"]
+        self.model = LSTMProb2(
+            int(self.cfg["n_features"]),
+            hidden=int(arch["hidden"]),
+            horizon=int(self.cfg["horizon"]),
+            dropout=float(arch.get("dropout", 0.3)),
+        ).to(self.device)
+        poids = self.weights_dir / "best_lstm_prob2.pth"
+        if not poids.exists():
+            raise PrevisionIndisponible("best_lstm_prob2.pth introuvable dans weights/.")
+        etat = torch.load(poids, map_location="cpu", weights_only=True)
+        self.model.load_state_dict(etat, strict=True)
         self.model.eval()
 
-    def _load_wmt_data(self) -> tuple[pd.DataFrame, str]:
-        today_iso = date.today().isoformat()
+        self.scaler_params = self.cfg.get("scaler")
+        self.scaler = None
+        if not self.scaler_params:
+            scaler_loaded = False
+            for scaler_name in ("scaler.pkl", "scaler.joblib"):
+                scaler_path = self.weights_dir / scaler_name
+                if scaler_path.exists():
+                    try:
+                        import joblib
+
+                        self.scaler = joblib.load(scaler_path)
+                        scaler_loaded = True
+                        break
+                    except Exception as exc:
+                        raise PrevisionIndisponible(
+                            f"Impossible de lire {scaler_name} ({exc}). Ajoutez plutôt 'scaler' (center, scale) dans walmart_config.json."
+                        ) from exc
+            if not scaler_loaded:
+                raise PrevisionIndisponible(
+                    "Ajoute 'scaler' (center, scale) à walmart_config.json ou fournis un scaler.pkl lisible."
+                )
+
+    def get_status(self) -> dict[str, Any]:
+        return {
+            "device": "cpu",
+            "loaded": True,
+            "modelName": self.cfg.get("modele", "GARCH-LSTM"),
+            "weightsFile": "best_lstm_prob2.pth",
+            "configFile": "walmart_config.json",
+            "scalerMode": "config_json" if self.scaler_params else "joblib",
+        }
+
+    # ---------- Données ----------
+    def _telecharger_marche(self) -> pd.DataFrame:
+        wmt = yf.Ticker("WMT").history(period="2y", interval="1d", auto_adjust=True)
+        if wmt.empty:
+            raise PrevisionIndisponible("Aucune donnée WMT reçue de Yahoo Finance.")
+        wmt.index = _vers_dates(wmt.index)
+        wmt = wmt[~wmt.index.duplicated(keep="last")]
+        marche = wmt[["Close", "High", "Low", "Volume"]].astype(float)
+        for cle, symbole in TICKERS_AUX.items():
+            h = yf.Ticker(symbole).history(period="2y", interval="1d", auto_adjust=True)
+            if h.empty:
+                raise PrevisionIndisponible(f"Données manquantes pour {symbole}.")
+            s = h["Close"].astype(float)
+            s.index = _vers_dates(s.index)
+            s = s[~s.index.duplicated(keep="last")]
+            marche[cle] = s.reindex(marche.index)
+        marche = marche.dropna(subset=["Close"])
+        marche[list(TICKERS_AUX)] = marche[list(TICKERS_AUX)].ffill()
+        # Séance du jour non terminée : on l'écarte (volume partiel)
+        maintenant = pd.Timestamp.now(tz="America/New_York")
+        if marche.index[-1] == maintenant.tz_localize(None).normalize() and maintenant.hour < 17:
+            marche = marche.iloc[:-1]
+        return marche
+
+    def _charger_marche(self) -> tuple[pd.DataFrame, str]:
+        aujourdhui = date.today().isoformat()
         if self.cache_csv.exists() and self.cache_meta.exists():
-            meta = json.loads(self.cache_meta.read_text(encoding="utf-8"))
-            if meta.get("fetched_day") == today_iso:
-                df = pd.read_csv(self.cache_csv, parse_dates=["Date"]).set_index("Date")
-                return df, "cache_jour"
-
+            try:
+                if _lire_json(self.cache_meta).get("fetched_day") == aujourdhui:
+                    return self._lire_cache(), "cache_jour"
+            except Exception:
+                pass
         try:
-            ticker = yf.Ticker("WMT")
-            df = ticker.history(period="1y", interval="1d", auto_adjust=True)
-            if df.empty:
-                raise ValueError("yfinance empty dataframe")
-            df.index.name = "Date"
+            marche = self._telecharger_marche()
             self.data_dir.mkdir(parents=True, exist_ok=True)
-            df.to_csv(self.cache_csv)
-            self.cache_meta.write_text(
-                json.dumps({"fetched_day": today_iso, "source": "yfinance"}),
-                encoding="utf-8",
-            )
-            return df, "yfinance"
-        except Exception:
+            sortie = marche.copy()
+            sortie.index = sortie.index.strftime("%Y-%m-%d")
+            sortie.to_csv(self.cache_csv, index_label="Date")
+            self.cache_meta.write_text(json.dumps({"fetched_day": aujourdhui}), encoding="utf-8")
+            return marche, "yfinance"
+        except Exception as exc:
             if self.cache_csv.exists():
-                df = pd.read_csv(self.cache_csv, parse_dates=["Date"]).set_index("Date")
-                return df, "csv_secours"
-            raise RuntimeError("Impossible de charger les données WMT via yfinance ou CSV de secours.")
+                return self._lire_cache(), "csv_secours"
+            raise PrevisionIndisponible(f"Impossible de charger les données : {exc}") from exc
 
-    def get_forecast(self) -> dict[str, Any]:
-        raw_df, data_source = self._load_wmt_data()
-        feat_df = compute_walmart_features(raw_df)
+    def _lire_cache(self) -> pd.DataFrame:
+        df = pd.read_csv(self.cache_csv, index_col="Date")
+        df.index = _vers_dates(df.index)
+        return df.astype(float)
 
-        last_price = float(raw_df["Close"].iloc[-1])
-        prev_price = float(raw_df["Close"].iloc[-2])
-        last_date = raw_df.index[-1].date()
-
-        # Fenêtre de 6 mois (~126 jours de bourse)
-        hist_df = raw_df.tail(126)
-        history = [
-            {"date": idx.strftime("%Y-%m-%d"), "close": round(float(row["Close"]), 2)}
-            for idx, row in hist_df.iterrows()
-        ]
-
-        # Paramètres prédictifs (LSTM si poids présents, sinon estimation volatilité calibrée)
-        seq_len = int(self.config.get("seq_len", 30))
-        feature_cols = self.config["features"]
-        window = feat_df[feature_cols].tail(seq_len).to_numpy(dtype=np.float32)
-
-        realized_vol20 = float(feat_df["vol_20"].iloc[-1])
-        hist_vol_mean = float(feat_df["vol_20"].tail(126).mean())
-
-        ckpt_exists = (self.weights_dir / "best_lstm_prob2.pth").exists()
-        if ckpt_exists and len(window) == seq_len:
-            if self.scaler is not None:
-                window = self.scaler.transform(window).astype(np.float32)
-            x = torch.from_numpy(window).unsqueeze(0).to(self.device)
-            with torch.no_grad():
-                mu_t, sigma_t = self.model(x)
-            mu_daily = float(mu_t.item())
-            sigma_daily = float(sigma_t.item())
+    # ---------- Entrées du modèle ----------
+    def _mettre_a_l_echelle(self, fenetre: pd.DataFrame) -> pd.DataFrame:
+        cols = list(self.cfg["colonnes_mises_a_l_echelle"])
+        valeurs = fenetre[cols].to_numpy(dtype=float)
+        if self.scaler_params:
+            centre = np.asarray(self.scaler_params["center"], dtype=float)
+            echelle = np.asarray(self.scaler_params["scale"], dtype=float)
+            fenetre[cols] = (valeurs - centre) / echelle
         else:
-            mu_daily = 0.00045
-            sigma_daily = max(0.0085, min(0.032, 0.72 * realized_vol20 + 0.28 * float(self.config["sigma_base"])))
+            fenetre[cols] = self.scaler.transform(fenetre[cols])
+        return fenetre
 
-        z_80 = 1.28155
-        future_dates = next_trading_days(last_date, 20)
-        forecast_points: list[dict[str, Any]] = []
-        for h, dt in enumerate(future_dates, start=1):
-            central = last_price * math.exp(mu_daily * h)
-            band_half = central * z_80 * sigma_daily * math.sqrt(h)
-            forecast_points.append(
+    # ---------- Prévision ----------
+    def get_forecast(self, jusqu_au: str | None = None) -> dict[str, Any]:
+        """Calcule la prévision d'amplitude 20 jours sur CPU.
+        jusqu_au ('AAAA-MM-JJ') coupe les données à cette date pour tester la fidélité au notebook."""
+        marche, source = self._charger_marche()
+        if jusqu_au:
+            marche = marche.loc[: pd.Timestamp(jusqu_au)]
+        f = calculer_variables(marche, self.cfg)
+
+        colonnes = list(self.cfg["features"])
+        lookback = int(self.cfg["lookback"])
+        fenetre = f[colonnes].tail(lookback).copy()
+        if len(fenetre) < lookback or fenetre.isna().any().any():
+            raise PrevisionIndisponible("Pas assez de données propres pour construire la fenêtre du modèle.")
+        fenetre = self._mettre_a_l_echelle(fenetre)
+
+        x = torch.tensor(fenetre.to_numpy(dtype=np.float32)).unsqueeze(0).to(self.device)
+        with torch.no_grad():
+            _, logsig = self.model(x)
+        sigma_j = float(torch.exp(logsig).item()) * float(self.cfg["sigma_wmt"])
+        z = float(self.cfg["z_80"])
+
+        close = marche["Close"]
+        dernier_prix = float(close.iloc[-1])
+        precedent = float(close.iloc[-2])
+        derniere_date = close.index[-1].date()
+        jours = _prochains_jours_bourse(derniere_date, int(self.cfg["horizon"]))
+
+        points = []
+        for h, jour in enumerate(jours, start=1):
+            larg = z * sigma_j * math.sqrt(h)
+            points.append(
                 {
                     "day": h,
-                    "date": dt.isoformat(),
-                    "central": round(central, 2),
-                    "lower80": round(central - band_half, 2),
-                    "upper80": round(central + band_half, 2),
+                    "date": jour.isoformat(),
+                    "central": round(dernier_prix, 2),
+                    "lower80": round(dernier_prix * math.exp(-larg), 2),
+                    "upper80": round(dernier_prix * math.exp(larg), 2),
                 }
             )
+        fin = points[-1]
 
-        end_pt = forecast_points[-1]
-        vol_ratio = sigma_daily / max(hist_vol_mean, 1e-5)
-        if vol_ratio < 0.85:
-            vol_regime = "Calme"
-        elif vol_ratio > 1.18:
-            vol_regime = "Agité"
-        else:
-            vol_regime = "Normal"
+        vol_moyenne = float(f["Vol20"].tail(126).mean())
+        ratio = sigma_j / max(vol_moyenne, 1e-5)
+        regime = "Calme" if ratio < 0.85 else ("Agité" if ratio > 1.18 else "Normal")
 
-        window_end = future_dates[-1]
-        next_earnings = None
-        earnings_in_window = False
-        for d_str in self.config["earnings_dates"]:
-            ed = date.fromisoformat(d_str)
-            if ed >= last_date:
-                if next_earnings is None:
-                    next_earnings = d_str
-                if ed <= window_end:
-                    earnings_in_window = True
+        dates_res = sorted(
+            {
+                date.fromisoformat(d)
+                for d in list(self.cfg["resultats_trimestriels"]) + list(self.cfg.get("resultats_a_venir", []))
+            }
+        )
+        futures = [d for d in dates_res if d > derniere_date]
+        prochain_res = futures[0].isoformat() if futures else None
+        res_dans_fenetre = any(d <= jours[-1] for d in futures)
+
+        historique = [
+            {"date": idx.strftime("%Y-%m-%d"), "close": round(float(v), 2)}
+            for idx, v in close.tail(126).items()
+        ]
 
         return {
             "ticker": "WMT",
-            "lastPrice": round(last_price, 2),
-            "dailyChangePct": round(((last_price - prev_price) / prev_price) * 100.0, 2),
-            "lastDataDate": last_date.isoformat(),
-            "dataSource": data_source,
-            "usingFallbackCsv": data_source == "csv_secours",
-            "earningsInWindow": earnings_in_window,
-            "nextEarningsDate": next_earnings,
-            "dailySigmaPct": round(sigma_daily * 100.0, 2),
-            "dailySigmaUsd": round(last_price * sigma_daily, 2),
-            "volatilityRegime": vol_regime,
-            "volatilityRatio": round(vol_ratio, 2),
-            "expectedRange20d": {
-                "low": end_pt["lower80"],
-                "high": end_pt["upper80"],
-                "central": end_pt["central"],
-                "widthUsd": round(end_pt["upper80"] - end_pt["lower80"], 2),
-                "pctLow": round(((end_pt["lower80"] - last_price) / last_price) * 100.0, 2),
-                "pctHigh": round(((end_pt["upper80"] - last_price) / last_price) * 100.0, 2),
+            "model": {
+                "name": self.cfg.get("modele", "GARCH-LSTM"),
+                "evaluation": self.cfg.get("evaluation", {}),
+                "disclaimer": self.cfg.get("avertissement", ""),
             },
-            "history": history,
-            "forecast": forecast_points,
+            "lastPrice": round(dernier_prix, 2),
+            "dailyChangePct": round((dernier_prix - precedent) / precedent * 100.0, 2),
+            "lastDataDate": derniere_date.isoformat(),
+            "dataSource": source,
+            "usingFallbackCsv": source == "csv_secours",
+            "earningsInWindow": res_dans_fenetre,
+            "nextEarningsDate": prochain_res,
+            "dailySigmaPct": round(sigma_j * 100.0, 2),
+            "dailySigmaUsd": round(dernier_prix * sigma_j, 2),
+            "volatilityRegime": regime,
+            "volatilityRatio": round(ratio, 2),
+            "expectedRange20d": {
+                "low": fin["lower80"],
+                "high": fin["upper80"],
+                "central": fin["central"],
+                "widthUsd": round(fin["upper80"] - fin["lower80"], 2),
+                "pctLow": round((fin["lower80"] - dernier_prix) / dernier_prix * 100.0, 2),
+                "pctHigh": round((fin["upper80"] - dernier_prix) / dernier_prix * 100.0, 2),
+            },
+            "history": historique,
+            "forecast": points,
         }

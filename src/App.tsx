@@ -1,29 +1,11 @@
 import {useCallback, useEffect, useState} from 'react';
 import {Navbar} from './components/Navbar';
+import {fetchAnalysisData, fetchWalmartForecast} from './lib/api';
 import {AnalysisPage} from './pages/AnalysisPage';
 import {ClassifierPage} from './pages/ClassifierPage';
 import {HomePage} from './pages/HomePage';
 import {WalmartPage} from './pages/WalmartPage';
 import type {AnalysisPayload, PageId, WalmartForecastData} from './types/models';
-
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
-
-async function extractApiError(res: Response, fallbackLabel: string): Promise<string> {
-  try {
-    const text = await res.text();
-    if (text) {
-      try {
-        const parsed = JSON.parse(text) as {detail?: string; error?: string; message?: string};
-        return parsed.detail || parsed.error || parsed.message || `${fallbackLabel} (HTTP ${res.status})`;
-      } catch {
-        return text;
-      }
-    }
-  } catch {
-    // ignore read error
-  }
-  return `${fallbackLabel} (HTTP ${res.status})`;
-}
 
 export default function App() {
   const [activePage, setActivePage] = useState<PageId>('home');
@@ -39,22 +21,13 @@ export default function App() {
     setWalmartLoading(true);
     setWalmartError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/walmart/forecast`);
-      if (!res.ok) {
-        const msg = await extractApiError(res, 'Prévision Walmart indisponible');
-        throw new Error(msg);
-      }
-      const json = (await res.json()) as WalmartForecastData & {error?: string; detail?: string};
-      if (json.error || json.detail) {
-        throw new Error(json.detail || json.error);
-      }
-      if (!Array.isArray(json.forecast) || typeof json.lastPrice !== 'number') {
-        throw new Error('Réponse invalide reçue depuis le serveur de prévision.');
-      }
+      const json = await fetchWalmartForecast();
       setWalmartData(json);
     } catch (err) {
       setWalmartData(null);
-      setWalmartError(err instanceof Error ? err.message : 'Erreur réseau lors de la récupération WMT.');
+      setWalmartError(
+        err instanceof Error ? err.message : 'Erreur réseau lors de la récupération WMT.',
+      );
     } finally {
       setWalmartLoading(false);
     }
@@ -64,16 +37,13 @@ export default function App() {
     setAnalysisLoading(true);
     setAnalysisError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/analysis`);
-      if (!res.ok) {
-        const msg = await extractApiError(res, 'Analyse des modèles indisponible');
-        throw new Error(msg);
-      }
-      const json = (await res.json()) as AnalysisPayload;
+      const json = await fetchAnalysisData();
       setAnalysisData(json);
     } catch (err) {
       setAnalysisData(null);
-      setAnalysisError(err instanceof Error ? err.message : 'Erreur réseau lors du chargement de l’analyse.');
+      setAnalysisError(
+        err instanceof Error ? err.message : 'Erreur réseau lors du chargement de l’analyse.',
+      );
     } finally {
       setAnalysisLoading(false);
     }

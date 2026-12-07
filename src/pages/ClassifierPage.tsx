@@ -1,8 +1,7 @@
 import {AlertTriangle, ImagePlus, Upload} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
+import {classifyImage} from '../lib/api';
 import type {ClassificationResult, CnnModelId, EuroSatClass} from '../types/models';
-
-const API_BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') || '';
 
 const SAMPLES: Array<{id: EuroSatClass; label: string; src: string}> = [
   {
@@ -28,7 +27,7 @@ const SAMPLES: Array<{id: EuroSatClass; label: string; src: string}> = [
 ];
 
 const MODEL_OPTIONS: Array<{id: CnnModelId; title: string; subtitle: string}> = [
-  {id: 'cnn1', title: 'CNN n°1', subtitle: 'ReLU · CrossEntropy · Adam'},
+  {id: 'cnn1', title: 'CNN n°1', subtitle: 'ReLU · CrossEntropy · AdamW'},
   {id: 'cnn2', title: 'CNN n°2', subtitle: 'GELU · Focal Loss · AdamW'},
   {id: 'cnn3', title: 'CNN n°3', subtitle: 'LeakyReLU · Label Smooth · SGD'},
 ];
@@ -123,22 +122,13 @@ export function ClassifierPage() {
         setOrigDims({w: origW, h: origH});
         setResizedDataUrl(imageDataUrl);
 
-        const res = await fetch(`${API_BASE}/api/classify`, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            pixels,
-            width: 64,
-            height: 64,
-            modelId,
-            imageDataUrl,
-          }),
+        const data = await classifyImage({
+          pixels,
+          width: 64,
+          height: 64,
+          modelId,
+          imageDataUrl,
         });
-        if (!res.ok) {
-          const errPayload = (await res.json().catch(() => ({}))) as {detail?: string; error?: string};
-          throw new Error(errPayload.detail || errPayload.error || `Échec de l’inférence (HTTP ${res.status}).`);
-        }
-        const data = (await res.json()) as ClassificationResult;
         setResult(data);
         setComparison((prev) => ({...(prev || {}), [modelId]: data}) as Record<CnnModelId, ClassificationResult>);
       } catch (err) {
@@ -165,18 +155,9 @@ export function ClassifierPage() {
       });
       const {pixels, imageDataUrl} = applyPerturbationAndExtractRgb(img, perturbation);
       const responses = await Promise.all(
-        (['cnn1', 'cnn2', 'cnn3'] as CnnModelId[]).map(async (mid) => {
-          const r = await fetch(`${API_BASE}/api/classify`, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({pixels, width: 64, height: 64, modelId: mid, imageDataUrl}),
-          });
-          if (!r.ok) {
-            const errPayload = (await r.json().catch(() => ({}))) as {detail?: string; error?: string};
-            throw new Error(errPayload.detail || errPayload.error || `Échec comparaison (HTTP ${r.status}).`);
-          }
-          return (await r.json()) as ClassificationResult;
-        }),
+        (['cnn1', 'cnn2', 'cnn3'] as CnnModelId[]).map((mid) =>
+          classifyImage({pixels, width: 64, height: 64, modelId: mid, imageDataUrl}),
+        ),
       );
       const map = {
         cnn1: responses[0],
@@ -196,6 +177,10 @@ export function ClassifierPage() {
     runClassification(imageSrc, selectedModel, perturbation);
   }, [imageSrc, selectedModel, perturbation, runClassification]);
 
+  const hasGradcam = Boolean(
+    (result?.gradcamGrid && result.gradcamGrid.length === 64) || result?.gradcamBase64,
+  );
+
   // Dessine la carte Grad-CAM (zones décisives en rouge) sur le canvas 256x256
   useEffect(() => {
     const canvas = gradcamCanvasRef.current;
@@ -210,10 +195,6 @@ export function ClassifierPage() {
       canvas.height = size;
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(baseImg, 0, 0, size, size);
-
-      if (result.gradcamBase64 && heatmapOpacity === 0.68) {
-        // Si le backend FastAPI renvoie une image pré-rendue, on peut l'afficher ou utiliser la grille pour contrôler l'opacité
-      }
 
       if (result.gradcamGrid && result.gradcamGrid.length === 64) {
         const heatCanvas = document.createElement('canvas');
@@ -241,6 +222,17 @@ export function ClassifierPage() {
           ctx.imageSmoothingEnabled = true;
           ctx.drawImage(heatCanvas, 0, 0, size, size);
         }
+      } else if (result.gradcamBase64) {
+        const camImg = new Image();
+        camImg.crossOrigin = 'anonymous';
+        camImg.onload = () => {
+          ctx.save();
+          ctx.globalAlpha = heatmapOpacity;
+          ctx.imageSmoothingEnabled = true;
+          ctx.drawImage(camImg, 0, 0, size, size);
+          ctx.restore();
+        };
+        camImg.src = result.gradcamBase64;
       }
     };
     baseImg.src = resizedDataUrl;
@@ -648,20 +640,27 @@ export function ClassifierPage() {
               />
             </div>
 
-            <div className="max-w-[280px] pt-1 space-y-1">
-              <div
-                className="h-2 w-full rounded-full"
-                style={{
-                  background:
-                    'linear-gradient(90deg, rgba(15,23,42,0.08) 0%, rgba(245,158,11,0.75) 55%, rgba(220,38,38,0.95) 100%)',
-                }}
-              />
-              <div className="flex justify-between text-[11px] font-mono text-slate-500">
-                <span>0,0 · Neutre</span>
-                <span>0,5 · Modéré</span>
-                <span>1,0 · Décisif</span>
+            {result && !hasGradcam ? (
+              <p className="max-w-[280px] text-xs text-slate-600 leading-relaxed pt-1">
+                L’endpoint Gradio <span className="font-mono">/gradio_classify</span> du Space
+                renvoie uniquement les probabilités de classes (sans carte Grad-CAM).
+              </p>
+            ) : (
+              <div className="max-w-[280px] pt-1 space-y-1">
+                <div
+                  className="h-2 w-full rounded-full"
+                  style={{
+                    background:
+                      'linear-gradient(90deg, rgba(15,23,42,0.08) 0%, rgba(245,158,11,0.75) 55%, rgba(220,38,38,0.95) 100%)',
+                  }}
+                />
+                <div className="flex justify-between text-[11px] font-mono text-slate-500">
+                  <span>0,0 · Neutre</span>
+                  <span>0,5 · Modéré</span>
+                  <span>1,0 · Décisif</span>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </section>

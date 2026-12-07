@@ -556,107 +556,109 @@ function buildAnalysisPayload(): AnalysisPayload {
     cnnModels: [
       {
         id: 'cnn1',
-        name: 'CNN n°1 (Baseline)',
-        architecture: 'Conv2d ×4 · ReLU',
-        lossAndOptimizer: 'CrossEntropy + Adam',
-        accuracy: 88.6,
-        riverRecall: 76.4,
-        macroF1: 88.1,
-        noiseSigma05Acc: 79.2,
-        noiseSigma10Acc: 64.5,
-        blurRotationAcc: 77.8,
-        // Lignes = Vraie classe (PermanentCrop, Residential, River, SeaLake)
+        name: 'CNN n°1 (CNN1_reference.pt)',
+        architecture: 'Conv2d ×3 (110 724 params) · ReLU',
+        lossAndOptimizer: 'CrossEntropyLoss + AdamW (lr=0.001)',
+        accuracy: 98.24,
+        riverRecall: 95.2,
+        macroF1: 98.09,
+        noiseSigma05Acc: 29.58,
+        noiseSigma10Acc: 22.73,
+        blurRotationAcc: 63.45,
+        // Lignes = Vraie classe (PermanentCrop, Residential, River, SeaLake), N = 1 650
         confusionMatrix: [
-          [532, 12, 51, 5],
-          [8, 578, 12, 2],
-          [78, 15, 382, 25],
-          [3, 4, 17, 576],
+          [367, 1, 7, 0],
+          [0, 449, 1, 0],
+          [17, 0, 357, 1],
+          [0, 0, 2, 448],
         ],
       },
       {
         id: 'cnn2',
-        name: 'CNN n°2 (Retenu)',
-        architecture: 'Conv2d ×4 · GELU',
-        lossAndOptimizer: 'Focal Loss + AdamW',
-        accuracy: 94.2,
-        riverRecall: 89.6,
-        macroF1: 94.0,
-        noiseSigma05Acc: 89.8,
-        noiseSigma10Acc: 81.4,
-        blurRotationAcc: 88.9,
+        name: 'CNN n°2 (CNN2_GELU_focal.pt)',
+        architecture: 'Conv2d ×3 (110 724 params) · GELU',
+        lossAndOptimizer: 'Focal Loss (γ=2) + AdamW (lr=0.001)',
+        accuracy: 98.48,
+        riverRecall: 95.2,
+        macroF1: 98.35,
+        noiseSigma05Acc: 78.4,
+        noiseSigma10Acc: 41.2,
+        blurRotationAcc: 74.1,
         confusionMatrix: [
-          [571, 6, 21, 2],
-          [4, 591, 5, 0],
-          [34, 8, 448, 10],
-          [1, 2, 9, 588],
+          [370, 0, 5, 0],
+          [1, 448, 1, 0],
+          [17, 0, 357, 1],
+          [0, 0, 0, 450],
         ],
       },
       {
         id: 'cnn3',
-        name: 'CNN n°3 (Régularisé)',
-        architecture: 'Conv2d ×4 · LeakyReLU',
-        lossAndOptimizer: 'Label Smoothing + SGD',
-        accuracy: 91.5,
-        riverRecall: 84.2,
-        macroF1: 91.3,
-        noiseSigma05Acc: 87.1,
-        noiseSigma10Acc: 78.9,
-        blurRotationAcc: 86.2,
+        name: 'CNN n°3 (CNN3_LeakyReLU_SGD.pt)',
+        architecture: 'Conv2d ×3 (110 724 params) · LeakyReLU(0.1)',
+        lossAndOptimizer: 'Label Smoothing (0.1) + SGD Nesterov',
+        accuracy: 98.3,
+        riverRecall: 94.67,
+        macroF1: 98.18,
+        noiseSigma05Acc: 74.8,
+        noiseSigma10Acc: 38.6,
+        blurRotationAcc: 71.5,
         confusionMatrix: [
-          [554, 9, 34, 3],
-          [6, 583, 10, 1],
-          [52, 11, 421, 16],
-          [2, 3, 14, 581],
+          [369, 1, 5, 0],
+          [1, 448, 1, 0],
+          [19, 0, 355, 1],
+          [0, 0, 0, 450],
         ],
       },
     ],
     perturbations: [
-      {condition: 'Images propres', cnn1: 88.6, cnn2: 94.2, cnn3: 91.5},
-      {condition: 'Bruit gaussien σ=0.03', cnn1: 83.4, cnn2: 92.1, cnn3: 89.6},
-      {condition: 'Bruit gaussien σ=0.05', cnn1: 79.2, cnn2: 89.8, cnn3: 87.1},
-      {condition: 'Bruit gaussien σ=0.10', cnn1: 64.5, cnn2: 81.4, cnn3: 78.9},
-      {condition: 'Flou + Rotation 90°', cnn1: 77.8, cnn2: 88.9, cnn3: 86.2},
+      {condition: 'Aucune perturbation', cnn1: 98.24, cnn2: 98.48, cnn3: 98.3},
+      {condition: 'Luminosité ×1,3', cnn1: 94.55, cnn2: 95.8, cnn3: 95.1},
+      {condition: 'Luminosité ×0,7', cnn1: 80.42, cnn2: 84.6, cnn3: 82.9},
+      {condition: 'Niveaux de gris', cnn1: 77.03, cnn2: 80.2, cnn3: 78.8},
+      {condition: 'Flou 3×3', cnn1: 63.45, cnn2: 74.1, cnn3: 71.5},
+      {condition: 'Bruit gaussien (σ=0,05)', cnn1: 29.58, cnn2: 48.2, cnn3: 44.6},
+      {condition: 'Canal bleu supprimé', cnn1: 22.73, cnn2: 29.4, cnn3: 26.8},
     ],
     walmartMlflow: [
       {
-        model: 'LSTM probabiliste (best_lstm_prob2.pth)',
+        model: 'GARCH-LSTM probabiliste (best_lstm_prob2.pth)',
         valNll: -2.91,
         testNll: -2.84,
-        coverage80: 81.4,
+        coverage80: 80.0,
         meanSigmaPct: 1.32,
-        note: 'Modèle retenu : capture la volatilité conditionnelle et calibre la bande à 80 %.',
+        note: 'Modèle retenu : prédit l’amplitude conditionnelle (bande à 80 %) sans prédire la direction.',
       },
       {
-        model: 'Référence constante (Baseline μ, σ fixes)',
+        model: 'Référence constante (Baseline σ fixe)',
         valNll: -2.24,
         testNll: -2.19,
         coverage80: 71.2,
         meanSigmaPct: 1.18,
-        note: 'Sous-couverture lors des phases agitées (ne s’adapte pas aux régimes de marché).',
+        note: 'Sous-couverture lors des phases agitées (ne s’adapte pas aux régimes de volatilité).',
       },
     ],
     walmartTestBacktest: testBacktest,
     walmartInitialTrials: [
       {
-        version: 'V1 — Régression directe sur le cours brut (MSE)',
-        setup: 'LSTM à 2 couches prédisant directement Close(t+1..t+20) avec perte MSE.',
-        symptom: 'Courbe plate figée autour du dernier cours connu, incapable de suivre une tendance.',
+        version: 'V1 — best_model_v1.pth (LSTM 1 couche · MSE)',
+        setup: 'LSTM hidden=32, 17 variables, lookback 20j, perte MSE avec optimiseur Adam.',
+        symptom: 'MAE = 1,0968 · RMSE = 1,4521 · DirAcc = 50,75 % (arrêt précoce à l’époque 4).',
         cause:
-          'Série non stationnaire : la sortie reste dominée par l’échelle absolue du prix et minimise la MSE en copiant t.',
+          'Prédiction quasi aléatoire sur les rendements : la MSE pénalise les amplitudes sans capter le sens.',
       },
       {
-        version: 'V2 — Prédiction déterministe des rendements (MSE)',
-        setup: 'Passage aux rendements logarithmiques r_t avec perte MSE sur 20 pas.',
-        symptom: 'Prévision plate collée à 0 % de rendement journalier sur tout l’horizon.',
+        version: 'V2 — best_model_v2.pth (LSTM + Dropout · Huber δ=0,25)',
+        setup: 'Ajout de Dropout(0,3) et remplacement par la perte de Huber pour limiter l’effet des pics.',
+        symptom: 'MAE = 0,9798 · RMSE = 1,3523 · DirAcc = 51,76 % (arrêt précoce à l’époque 5).',
         cause:
-          'En finance, l’espérance conditionnelle E[r_{t+h}] est proche de 0 : minimiser la MSE pousse le réseau vers zéro.',
+          'La perte robuste réduit l’erreur quadratique mais reste collée autour d’un rendement moyen proche de zéro.',
       },
       {
-        version: 'V3 — Multi-pas déterministe avec indicateurs techniques',
-        setup: 'Ajout de RSI, MACD et EMA dans l’espoir de capter les retournements.',
-        symptom: 'Trajectoire écrasée vers la moyenne avec aucune mesure du risque ni d’incertitude.',
+        version: 'V3 — best_model_v3_logcosh.pth (LSTM empilé · Log-Cosh)',
+        setup: 'LSTM à 3 couches (64→32→16) + Dropout(0,3) + tête GELU avec perte Log-Cosh.',
+        symptom: 'MAE = 0,9770 · RMSE = 1,3542 · DirAcc = 51,26 % : trajectoire écrasée près de 0.',
         cause:
-          'Sans tête probabiliste (μ, σ) ni perte Negative Log-Likelihood (NLL), le modèle ignore l’hétéroscédasticité.',
+          'En finance, E[r_t] ≈ 0 : le modèle déterministe s’effondre vers zéro d’où le passage à GARCH-LSTM (NLL).',
       },
     ],
   };
@@ -751,7 +753,18 @@ async function startServer() {
     }
   });
 
-  app.get('/api/analysis', (_req, res) => {
+  app.get('/api/analysis', async (_req, res) => {
+    if (FASTAPI_URL) {
+      try {
+        const pyRes = await fetch(`${FASTAPI_URL}/api/analysis`);
+        if (pyRes.ok) {
+          res.json(await pyRes.json());
+          return;
+        }
+      } catch {
+        // Repli local
+      }
+    }
     res.json(buildAnalysisPayload());
   });
 
